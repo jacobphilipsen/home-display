@@ -51,3 +51,7 @@ The first version is in daily testing. Next:
 - A panel with the groceries we need urgently.
 
 The biggest risk is outside our control: casting depends on DashCast, an unofficial receiver app. If Google changes that, the same page runs unchanged on a Raspberry Pi with a small screen in kiosk mode.
+
+## License
+
+[MIT](LICENSE)
