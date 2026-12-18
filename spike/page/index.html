@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cast spike</title>
+<style>
+  :root {
+    --bg: #000; --fg: #fff; --muted: #c8c8c8; --accent: #ffd34d;
+    --ok: #6be36b; --bad: #ff5c5c; --edge: #ff3b3b;
+  }
+  body.night {
+    --bg: #000; --fg: #7a6a58; --muted: #5e5246; --accent: #8a6f2e;
+    --ok: #3f6e3f; --bad: #7a3030; --edge: #3a1a1a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
+    font-family: "Google Sans", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  /* Red frame on the exact viewport edge: if any side is missing, the page is cropped. */
+  #frame { position: fixed; inset: 0; border: 4px solid var(--edge); pointer-events: none; }
+  .corner { position: fixed; width: 28px; height: 28px; background: var(--edge); }
+  .tl { top: 0; left: 0; } .tr { top: 0; right: 0; } .bl { bottom: 0; left: 0; } .br { bottom: 0; right: 0; }
+  main { padding: 18px 32px; }
+  #clock { font-size: 176px; font-weight: 700; line-height: 1; letter-spacing: -2px;
+    font-variant-numeric: tabular-nums; }
+  #date { font-size: 44px; color: var(--muted); margin-top: 4px; }
+  .row { display: flex; gap: 40px; font-size: 36px; margin-top: 18px; font-variant-numeric: tabular-nums; }
+  .row b { color: var(--accent); }
+  .status { font-size: 28px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .s24 { font-size: 24px; margin-top: 12px; }
+  .s14 { font-size: 14px; margin-top: 6px; }
+  #dims { font-size: 24px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="frame"></div>
+<div class="corner tl"></div><div class="corner tr"></div>
+<div class="corner bl"></div><div class="corner br"></div>
+<main>
+  <div id="clock">--:--:--</div>
+  <div id="date">&nbsp;</div>
+  <div class="row">
+    <div>Tick <b id="tick">0</b></div>
+    <div>Loaded <b id="loaded">--</b></div>
+  </div>
+  <div class="status" id="beat">Heartbeat: waiting…</div>
+  <div class="status" id="ka">Keep-alive: off</div>
+  <div class="s24">This line is 24px: Dinner at 19:00 · Lunch: lentil soup</div>
+  <div class="s14">This line is 14px: can you read this from across the kitchen?</div>
+  <div id="dims"></div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const params = new URLSearchParams(location.search);
+  const theme = params.get("theme") === "night" ? "night" : "day";
+  const kaOn = params.get("ka") === "1";
+  const kaMin = parseFloat(params.get("ka_min") || "9");
+  if (theme === "night") document.body.classList.add("night");
+
+  const loadId = Math.random().toString(36).slice(2, 8);
+  const loadedAt = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const hms = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const $ = (id) => document.getElementById(id);
+
+  let tick = 0, beats = 0, fails = 0, kaState = kaOn ? "starting" : "off", dummies = 0;
+
+  function qs(obj) { return Object.entries(obj).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&"); }
+  function sendEvent(msg, extra) {
+    fetch(`/ev?${qs(Object.assign({ load: loadId, msg }, extra || {}))}`, { cache: "no-store" }).catch(() => {});
+  }
+  window.addEventListener("error", (e) => sendEvent("js-error", { err: String(e.message), at: `${e.filename}:${e.lineno}` }));
+
+  // --- clock + counter ---
+  $("loaded").textContent = `${hms(loadedAt)} (${loadId})`;
+  function render() {
+    const d = new Date();
+    $("clock").textContent = hms(d);
+    $("date").textContent = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    $("tick").textContent = tick;
+  }
+  render();
+  setInterval(() => { tick++; render(); }, 1000);
+
+  // --- dimensions: is anything cropped or scrolling? ---
+  function dims() {
+    const de = document.documentElement;
+    const scroll = de.scrollWidth > innerWidth || de.scrollHeight > innerHeight;
+    $("dims").innerHTML = `viewport ${innerWidth}×${innerHeight} · doc ${de.scrollWidth}×${de.scrollHeight}` +
+      ` · dpr ${devicePixelRatio} · ${scroll ? '<span class="bad">OVERFLOW</span>' : '<span class="ok">fits</span>'} · ${theme}`;
+    return { vw: innerWidth, vh: innerHeight, dw: de.scrollWidth, dh: de.scrollHeight, dpr: devicePixelRatio };
+  }
+  addEventListener("resize", dims);
+  sendEvent("page-load", Object.assign({ theme, ka: kaOn ? kaMin : 0, ua: navigator.userAgent }, dims()));
+  document.addEventListener("visibilitychange", () => sendEvent("visibility", { state: document.visibilityState }));
+
+  // --- heartbeat every 10 s ---
+  async function beat() {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const r = await fetch(`/beat?${qs({ ts: Date.now(), n: tick, load: loadId, theme, ka: kaState, dummies, fails })}`,
+        { cache: "no-store", signal: ctrl.signal });
+      if (!r.ok) throw new Error(r.status);
+      beats++;
+      $("beat").innerHTML = `Heartbeat: <span class="ok">ok ${hms(new Date())}</span> · #${beats} · fails ${fails}`;
+    } catch (e) {
+      fails++;
+      $("beat").innerHTML = `Heartbeat: <span class="bad">FAIL ${hms(new Date())}</span> · #${beats} · fails ${fails}`;
+    } finally { clearTimeout(t); }
+  }
+  beat();
+  setInterval(beat, 10000);
+
+  // --- keep-alive: port of swiergot/ha-catt-fix (MIT) ---
+  // When catt casts with DashCast (force=True), DashCast navigates the receiver window to
+  // this page, so this page *is* the receiver document. Loading the CAF receiver SDK here and
+  // starting a CastReceiverContext with disableIdleTimeout, plus playing a dummy media item
+  // every ~9 min, makes the receiver look like an active media session.
+  function setKa(s) { kaState = s; $("ka").textContent = `Keep-alive: ${s}`; }
+  setKa(kaState);
+
+  function playDummy() {
+    try {
+      const req = new cast.framework.messages.LoadRequestData();
+      req.autoplay = true;
+      req.media = new cast.framework.messages.MediaInformation();
+      req.media.contentId = `${location.origin}/dummy.png`;
+      req.media.contentType = "image/png";
+      req.media.streamType = cast.framework.messages.StreamType.NONE;
+      const md = new cast.framework.messages.GenericMediaMetadata();
+      md.title = "Dummy " + new Date().toTimeString();
+      req.media.metadata = md;
+      req.requestId = 0;
+      window.playerManager.load(req);
+      dummies++;
+      setKa(`dummy #${dummies} at ${hms(new Date())} (every ${kaMin} min)`);
+      sendEvent("ka-dummy", { n: dummies });
+    } catch (e) {
+      setKa(`dummy FAILED: ${e}`);
+      sendEvent("ka-dummy-failed", { err: String(e) });
+    }
+    setTimeout(playDummy, kaMin * 60 * 1000);
+  }
+
+  function removeCafOverlays() {
+    // CAF injects touch controls and a style div that block touch/scroll on the Hub.
+    const tc = document.body.querySelector("touch-controls");
+    if (tc) { tc.remove(); sendEvent("ka-removed-touch-controls"); }
+    Array.from(document.getElementsByTagName("div")).forEach((el) => {
+      if (el.innerHTML.includes("--cast-controls")) { el.remove(); sendEvent("ka-removed-style-div"); }
+    });
+  }
+
+  function startReceiver() {
+    if (typeof cast === "undefined" || !cast.framework) { setKa("SDK missing"); sendEvent("ka-sdk-missing"); return; }
+    if (window.castReceiverContext) return;
+    const ctx = cast.framework.CastReceiverContext.getInstance();
+    window.castReceiverContext = ctx;
+    const caps = ctx.getDeviceCapabilities();
+    sendEvent("ka-caps", { caps: JSON.stringify(caps) });
+    if (caps === null) { setKa("not a cast receiver (caps null)"); return; }
+
+    new MutationObserver(removeCafOverlays).observe(document.body, { childList: true, subtree: true });
+    const mp = document.createElement("cast-media-player");
+    mp.style.display = "none";
+    document.body.append(mp);
+
+    const ET = cast.framework.system.EventType;
+    ctx.addEventListener(ET.READY, () => {
+      ctx.setApplicationState("Kitchen display");
+      setKa("receiver ready");
+      sendEvent("ka-ready");
+      playDummy();
+    });
+    [ET.SENDER_CONNECTED, ET.SENDER_DISCONNECTED, ET.SHUTDOWN, ET.STANDBY_CHANGED,
+     ET.VISIBILITY_CHANGED, ET.ERROR].forEach((t) => {
+      if (t) ctx.addEventListener(t, (e) => sendEvent("ka-sys", { type: t, detail: JSON.stringify(e).slice(0, 300) }));
+    });
+    window.playerManager = ctx.getPlayerManager();
+    const opts = new cast.framework.CastReceiverOptions();
+    opts.statusText = "Kitchen display";
+    opts.disableIdleTimeout = true;
+    try { ctx.start(opts); setKa("receiver starting"); sendEvent("ka-start"); }
+    catch (e) { setKa(`start FAILED: ${e}`); sendEvent("ka-start-failed", { err: String(e) }); }
+  }
+
+  if (kaOn) {
+    if (!navigator.userAgent.includes("CrKey")) {
+      setKa("off (not a Cast device)");
+    } else {
+      const s = document.createElement("script");
+      s.src = "//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js";
+      s.onload = startReceiver;
+      s.onerror = () => { setKa("SDK load FAILED"); sendEvent("ka-sdk-load-failed"); };
+      document.head.appendChild(s);
+    }
+  }
+})();
+</script>
+</body>
+</html>

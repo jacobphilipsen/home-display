@@ -1,0 +1,24 @@
+# Secrets — never commit (holds the private iCal URL)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local data / logs
+data/cache/
+*.log
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

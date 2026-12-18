@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1024, height=600">
+<title>Kitchen display</title>
+<!--
+  Kitchen display, Layout B (docs/requirements.md #10). 1024x600, never scrolls.
+  Data: /api/display (refetched every 5 min and on day change). Every page load
+  rebuilds from the server, since each re-cast is a fresh load.
+  Time: the server's TIMEZONE (sent in /api/display), always via Intl with an explicit timeZone.
+  URL switches for previewing: ?time=HH:MM (fake clock), ?theme=night, ?theme=dark,
+  ?screen=food|food-tomorrow|planning|fun|classic (pin one), ?screens=a,b (rotation list), ?rotate=N (seconds).
+-->
+<style>
+  /* day = light (decision N, changed 2026-12-13); ?theme=dark for the old dark day theme */
+  :root {
+    --bg: #ece8df; --panel: #ffffff; --line: #d6d0c4;
+    --fg: #14161a; --muted: #4a525c; --faint: #8a9099;
+    --lunch: #a85700; --dinner: #0a5fa3; --event: #2f6f0e;
+    --p1: #6a3fc4; --p2: #c0306b; --p3: #00796b;
+  }
+  .stage:not(.dark):not(.night) .panel { box-shadow: 0 0 0 1px var(--line) inset; }
+  .dark {
+    --bg: #0b0d10; --panel: #151a20; --line: #29313b;
+    --fg: #f5f5f0; --muted: #b3bbc5; --faint: #6f7884;
+    --lunch: #ffb547; --dinner: #7cc8ff; --event: #b8e46a;
+    --p1: #b49cff; --p2: #ff8fbf; --p3: #5fd4c4;
+  }
+  .night {
+    --bg: #000; --panel: #070707; --line: #141414;
+    --fg: #8e8678; --muted: #645e54; --faint: #3c3933;
+    --lunch: #8c6a38; --dinner: #4d6a82; --event: #5d6e3e;
+    --p1: #7a6a9c; --p2: #9a5e74; --p3: #4f7a72;
+  }
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+
+  .stage {
+    position: relative; width: 1024px; height: 600px; overflow: hidden;
+    background: var(--bg); color: var(--fg); font-variant-numeric: tabular-nums;
+    display: flex; flex-direction: column;
+  }
+
+  .hdr {
+    flex: 0 0 78px; box-sizing: border-box;
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px;
+    padding: 0 28px; border-bottom: 2px solid var(--line);
+  }
+  .hdr .when { display: flex; align-items: baseline; gap: 18px; white-space: nowrap; }
+  .hdr .clock { font-size: 56px; font-weight: 700; letter-spacing: -0.01em; }
+  .hdr .date { font-size: 30px; color: var(--muted); }
+  .hdr .status { justify-self: center; font-size: 24px; color: var(--faint); white-space: nowrap; }
+  .hdr .wx { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .hdr .wx svg { width: 44px; height: 44px; }
+  .hdr .wx .temp { font-size: 44px; font-weight: 700; }
+  .hdr .wx .range { font-size: 24px; color: var(--muted); line-height: 1.1; }
+
+  main { flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 14px 24px; display: flex; flex-direction: row; gap: 12px; }
+  .panel { background: var(--panel); border-radius: 18px; padding: 16px 22px; box-sizing: border-box; overflow: hidden; min-height: 0; }
+  .panel.overflow, .hdr.overflow { outline: 4px dashed #ff3b3b; outline-offset: -4px; }
+
+  h2, h3 { margin: 0; font-weight: 700; }
+  .dayhead { font-size: 28px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px; }
+  .dayhead span { color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 10px; }
+
+  .meal .tag { font-size: 24px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; white-space: nowrap; }
+  .meal.lunch .tag { color: var(--lunch); }
+  .meal.dinner .tag { color: var(--dinner); }
+  .meal .title { font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meal .title.none { color: var(--faint); font-weight: 500; }
+
+  ul.events { list-style: none; margin: 4px 0 0; padding: 0; }
+  ul.events li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  ul.events li .t { color: var(--muted); font-weight: 700; margin-right: 12px; }
+  ul.events li.past, ul.events li.past .t { color: var(--faint); }
+  /* person chips: J / M before the title */
+  /* whose event: the title in that person's colour; shared events stay in the normal colour */
+  .pc1, .dayhead .legend .pc1 { color: var(--p1); } .pc2, .dayhead .legend .pc2 { color: var(--p2); }
+  .pc3, .dayhead .legend .pc3 { color: var(--p3); }
+  li.past .pc1, li.past .pc2, li.past .pc3 { color: var(--faint); }
+  .legend { float: right; font-size: 24px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+  .legend span + span { margin-left: 16px; }
+
+  .big { flex: 1 1 auto; min-width: 0; }
+  .big .dayhead { font-size: 30px; margin-bottom: 8px; }
+  .big .meal { margin-bottom: 12px; }
+  .big .meal .tag { font-size: 26px; }
+  .big .meal .title { font-size: 52px; line-height: 1.03; }
+  .big ul.events li { font-size: 30px; line-height: 1.2; }
+
+  .side { flex: 0 0 360px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .side .panel { padding: 14px 18px; }
+  .side > .panel:first-child { flex: 1 1 auto; }
+  .side .dayhead { font-size: 24px; margin-bottom: 6px; }
+  .side .meal { margin-bottom: 8px; }
+  .side .meal .title { font-size: 30px; -webkit-line-clamp: 1; }
+  .side ul.events li { font-size: 26px; line-height: 1.2; }
+  .ahead { flex: 0 0 auto; }
+  .ahead ul { list-style: none; margin: 0; padding: 0; }
+  .ahead li { font-size: 26px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ahead li .d { color: var(--muted); display: inline-block; min-width: 118px; }
+  .ahead .empty { font-size: 24px; color: var(--faint); }
+
+  /* ---------- rotation: screen names in the header ---------- */
+  main.enter { animation: enter 0.5s ease-out; }
+  @keyframes enter { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+  .empty { font-size: 26px; color: var(--faint); }
+
+  /* ---------- food / food-tomorrow: one day's menu, lunch and dinner side by side ---------- */
+  .dishes { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .dishes .screenhead { font-size: 30px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 4px; }
+  .dishes .row { flex: 1 1 auto; min-height: 0; display: flex; gap: 12px; }
+  .dish { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 18px 24px; }
+  .dish.empty-dish { flex: 0 0 240px; }
+  .dish .tag { font-size: 26px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; }
+  .dish.lunch .tag { color: var(--lunch); } .dish.dinner .tag { color: var(--dinner); }
+  .dish .title { font-size: 46px; font-weight: 700; line-height: 1.04; margin: 4px 0 12px;
+                 display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dish.solo .title { font-size: 56px; }
+  .dish .none { font-size: 30px; color: var(--faint); margin-top: 6px; }
+  .dish .text { font-size: 28px; line-height: 1.3; color: var(--muted); overflow: hidden; }
+  .dish .text.clamp { display: -webkit-box; -webkit-box-orient: vertical; }
+  .dish .tip { font-size: 24px; line-height: 1.25; margin-top: auto; padding-top: 10px;
+               display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dish .tip b { color: var(--lunch); margin-right: 8px; }
+
+  /* ---------- planning: today + tomorrow per person, long look-ahead ---------- */
+  .S-planning .big .dayhead { margin-top: 4px; }
+  .S-planning .big .dayhead + .empty, .S-planning .big ul.events { margin-bottom: 18px; }
+  .S-planning .big ul.events li { font-size: 32px; line-height: 1.3; }
+  .S-planning .side { flex-basis: 420px; }
+  .S-planning .side .ahead { flex: 1 1 auto; }
+  .S-planning .ahead li .d { min-width: 150px; }
+
+  /* ---------- fun: countdowns, forecast, moon ---------- */
+  .S-fun .big { display: flex; flex-direction: column; }
+  .count { display: grid; grid-template-columns: 128px 1fr; align-items: center; column-gap: 14px; padding: 6px 0; border-top: 2px solid var(--line); }
+  .count:first-of-type { border-top: 0; }
+  .count .n { text-align: center; line-height: 1; }
+  .count .n b { display: block; font-size: 58px; font-weight: 800; color: var(--event); letter-spacing: -0.02em; }
+  .count .n span { font-size: 24px; color: var(--muted); }
+  .count .n.word b { font-size: 40px; }
+  .count > div:last-child { min-width: 0; }
+  .count .x { font-size: 34px; font-weight: 700; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .count .w { font-size: 24px; color: var(--muted); margin-top: 2px; }
+  .S-fun .side { flex-basis: 340px; }
+  .fc { display: grid; grid-template-columns: 1fr 46px auto; align-items: center; column-gap: 10px; font-size: 28px; line-height: 1.5; }
+  .fc .d { color: var(--muted); }
+  .fc svg { width: 40px; height: 40px; }
+  .fc .t { text-align: right; font-weight: 700; white-space: nowrap; }
+  .fc .t span { color: var(--muted); font-weight: 500; }
+  .moon { display: flex; align-items: center; gap: 16px; }
+  .moon svg { width: 72px; height: 72px; flex: 0 0 auto; }
+  .moon .x { font-size: 28px; font-weight: 700; line-height: 1.15; }
+  .moon .w { font-size: 24px; color: var(--muted); }
+
+  .msg { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 32px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="stage" class="stage"><div class="msg">Loading…</div></div>
+<script>
+(() => {
+  let TZ = 'UTC'; // replaced by the server's TIMEZONE once /api/display has loaded
+  const P = new URLSearchParams(location.search);
+  const stage = document.getElementById('stage');
+  let data = null, lastErr = null;
+
+  // ---- time, always in TZ (the Hub and the laptop may disagree on local zone)
+  function nowParts() {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const g = (t) => parts.find((p) => p.type === t).value;
+    let time = `${g('hour')}:${g('minute')}`;
+    const m = /^(\d{1,2}):(\d{2})$/.exec(P.get('time') || '');
+    if (m) time = `${m[1].padStart(2, '0')}:${m[2]}`;
+    return { date: `${g('year')}-${g('month')}-${g('day')}`, time };
+  }
+  const inst = (d) => { const [y, mo, da] = d.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, da, 12)); };
+  const addDays = (d, n) => new Date(inst(d).getTime() + n * 864e5).toISOString().slice(0, 10);
+  const fmt = (d, o) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, ...o }).format(inst(d));
+  const longDay = (d) => fmt(d, { weekday: 'long', day: 'numeric', month: 'long' });
+  const shortDay = (d) => fmt(d, { weekday: 'short', day: 'numeric' });
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // ---- pieces
+  const meal = (kind, title) => `<div class="meal ${kind}"><div class="tag">${kind}</div>${
+    title ? `<div class="title">${esc(title)}</div>` : '<div class="title none">nothing planned</div>'}</div>`;
+
+  function events(list, isToday, time, onlyUpcoming) {
+    const shown = list.filter((e) => !(onlyUpcoming && isToday && e.time && e.time <= time));
+    if (!shown.length) return '';
+    return `<ul class="events">${shown.map((e) => {
+      const past = isToday && e.time && e.time <= time;
+      return `<li class="${past ? 'past' : ''}">${e.time ? `<span class="t">${e.time}</span>` : ''}${titled(e.title, e.who)}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  // Whose event: the title in that person's colour (order of people from the server: p1, p2, …).
+  // Shared events (more than one person) and events without a person keep the normal colour.
+  const personClass = (n) => `pc${Math.max(0, (data.people || []).findIndex((p) => p.name === n)) % 3 + 1}`;
+  function titled(title, list) {
+    const cls = list && list.length === 1 ? personClass(list[0]) : '';
+    return cls ? `<span class="${cls}">${esc(title)}</span>` : esc(title);
+  }
+  const legend = () => (data.people || []).length
+    ? `<span class="legend">${data.people.map((p) => `<span class="${personClass(p.name)}">${esc(p.name)}</span>`).join('')}</span>` : '';
+
+  const emptyDay = { lunch: null, dinner: null, events: [] };
+  const day = (d) => (data.days && data.days[d]) || emptyDay;
+
+  function ahead(limit = 4) {
+    const items = (data.ahead || []).slice(0, limit);
+    return `<section class="panel ahead"${items.length ? '' : ''}><h3 class="dayhead">Coming up</h3>${
+      items.length
+        ? `<ul>${items.map((a) => `<li><span class="d">${a.end ? shortDay(a.date) + '–' + fmt(a.end, { day: 'numeric' }) : shortDay(a.date)}</span>${titled(a.title, a.who)}</li>`).join('')}</ul>`
+        : '<div class="empty">Nothing big planned</div>'}</section>`;
+  }
+
+  const ICONS = {
+    clear: `<g stroke="var(--lunch)" stroke-width="3.5" stroke-linecap="round" fill="none"><circle cx="24" cy="24" r="9" fill="var(--lunch)" stroke="none"/><path d="M24 3v6M24 39v6M3 24h6M39 24h6M9 9l4.2 4.2M34.8 34.8L39 39M9 39l4.2-4.2M34.8 13.2L39 9"/></g>`,
+    moon: `<path d="M30 8a16 16 0 1 0 10 28A13 13 0 0 1 30 8z" fill="var(--muted)"/>`,
+    partly: `<circle cx="18" cy="18" r="8" fill="var(--lunch)"/><path d="M14 38h22a8 8 0 0 0 0-16 11 11 0 0 0-21 3 6.5 6.5 0 0 0-1 13z" fill="var(--muted)"/>`,
+    cloud: `<path d="M12 38h24a9 9 0 0 0 0-18 12 12 0 0 0-23 3 7.5 7.5 0 0 0-1 15z" fill="var(--muted)"/>`,
+    rain: `<path d="M12 30h24a8 8 0 0 0 0-16 11 11 0 0 0-21 3 6.5 6.5 0 0 0-3 13z" fill="var(--muted)"/><path d="M16 35l-3 7M25 35l-3 7M34 35l-3 7" stroke="var(--dinner)" stroke-width="3.5" stroke-linecap="round"/>`,
+    storm: `<path d="M12 30h24a8 8 0 0 0 0-16 11 11 0 0 0-21 3 6.5 6.5 0 0 0-3 13z" fill="var(--muted)"/><path d="M26 30l-6 9h7l-4 8" stroke="var(--lunch)" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+  };
+  function weather() {
+    const w = data.weather;
+    if (!w) return '<div></div>';
+    const icon = w.kind === 'clear' && !w.is_day ? 'moon' : w.kind;
+    return `<div class="wx"><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[icon] || ICONS.cloud}</svg>
+      <span class="temp">${w.now}°</span><span class="range">${w.hi}°<br>${w.lo}°</span></div>`;
+  }
+
+  // ---- screens -----------------------------------------------------------
+  // classic: the single Layout B overview. food (today's menu), food-tomorrow, planning, fun: rotation prototype.
+  // From 22:00 every screen looks at tomorrow first (decision M).
+
+  function classic(today, time) {
+    const tomorrow = addDays(today, 1);
+    const bigPanel = (d, name) => `<section class="panel big">
+        <h2 class="dayhead">${name}</h2>
+        ${meal('lunch', day(d).lunch)}${meal('dinner', day(d).dinner)}
+        ${events(day(d).events, d === today, time, false)}</section>`;
+    if (time >= '22:00') {
+      const left = events(day(today).events, true, time, true);
+      return `${bigPanel(tomorrow, 'Tomorrow')}<div class="side">
+          ${left ? `<section class="panel"><h3 class="dayhead">Still today</h3>${left}</section>` : ''}
+          ${ahead().replace('class="panel ahead"', 'class="panel ahead" style="flex:1 1 auto"')}</div>`;
+    }
+    const t = day(tomorrow);
+    return `${bigPanel(today, 'Today')}<div class="side">
+        <section class="panel"><h3 class="dayhead">Tomorrow</h3>
+          ${meal('lunch', t.lunch)}${meal('dinner', t.dinner)}${events(t.events, false, time, false)}</section>
+        ${ahead(4)}</div>`;
+  }
+
+  // One day's menu: lunch and dinner side by side, with the note from the event description.
+  function menu(d, heading) {
+    const dd = day(d), notes = dd.notes || {};
+    const solo = !dd.lunch !== !dd.dinner;  // exactly one meal planned: it gets the room
+    const dish = (kind) => {
+      const title = dd[kind], n = notes[kind] || {};
+      if (!title) return `<section class="panel dish ${kind} empty-dish"><div class="tag">${kind}</div><div class="none">nothing planned</div></section>`;
+      return `<section class="panel dish ${kind}${solo ? ' solo' : ''}"><div class="tag">${kind}</div>
+        <div class="title">${esc(title)}</div>
+        ${n.text ? `<div class="text">${esc(n.text)}</div>` : ''}
+        ${n.tip ? `<div class="tip"><b>Tip</b>${esc(n.tip)}</div>` : ''}</section>`;
+    };
+    return `<div class="dishes"><h2 class="screenhead">${heading}</h2>
+      <div class="row">${dish('lunch')}${dish('dinner')}</div></div>`;
+  }
+  const food = (today) => menu(today, 'Today’s menu');
+  const foodTomorrow = (today) => menu(addDays(today, 1), 'Tomorrow’s menu');
+
+  function planning(today, time) {
+    const tomorrow = addDays(today, 1);
+    const late = time >= '22:00';
+    const block = (title, d, onlyUpcoming, extra = '') => {
+      const list = events(day(d).events, d === today, time, onlyUpcoming);
+      return `<h2 class="dayhead">${title}${extra}</h2>${list || '<div class="empty">Nothing planned</div>'}`;
+    };
+    return `<section class="panel big">
+        ${late ? block('Still today', today, true, legend()) : block('Today', today, false, legend())}
+        ${block('Tomorrow', tomorrow, false)}</section>
+      <div class="side">${ahead(8)}</div>`;
+  }
+
+  function daysUntil(today, d) { return Math.round((inst(d) - inst(today)) / 864e5); }
+
+  function fun(today) {
+    const hs = (data.highlights || []).slice(0, 4);
+    const counts = hs.map((h) => {
+      const n = daysUntil(today, h.date);
+      const num = n === 0 ? '<div class="n word"><b>Today</b></div>' : n === 1 ? '<div class="n word"><b>Tmrw</b></div>'
+        : `<div class="n"><b>${n}</b><span>days</span></div>`;
+      return `<div class="count">${num}<div><div class="x">${titled(h.title, h.who)}</div>
+        <div class="w">${longDay(h.date)}${h.time ? ' · ' + h.time : ''}</div></div></div>`;
+    }).join('');
+    const w = data.weather;
+    const fc = w && w.days ? w.days.map((d, i) => `<div class="fc"><span class="d">${i === 0 ? 'Today' : fmt(d.date, { weekday: 'short' })}</span>
+        <svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[d.kind] || ICONS.cloud}</svg>
+        <span class="t">${d.hi}° <span>${d.lo}°</span></span></div>`).join('') : '<div class="empty">No forecast</div>';
+    return `<section class="panel big"><h2 class="dayhead">Looking forward to</h2>
+        ${counts || '<div class="empty">Nothing on the horizon. Plan something fun!</div>'}</section>
+      <div class="side"><section class="panel"><h3 class="dayhead">Weather</h3>${fc}</section>
+        <section class="panel ahead">${moon()}</section></div>`;
+  }
+
+  // Moon phase, computed locally (mean synodic month from a known new moon).
+  function moon() {
+    const SYN = 29.530588853;
+    const age = (((Date.now() - Date.UTC(2000, 0, 6, 18, 14)) / 864e5) % SYN + SYN) % SYN;
+    const f = age / SYN, r = 30, c = 36, rx = Math.abs(Math.cos(2 * Math.PI * f)) * r;
+    const names = ['New moon', 'Waxing crescent', 'First quarter', 'Waxing gibbous', 'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent'];
+    const name = names[Math.floor((f * 8 + 0.5) % 8)];
+    const waxing = f < 0.5, gibbous = f > 0.25 && f < 0.75;
+    const lit = `M${c} ${c - r} A${r} ${r} 0 0 ${waxing ? 1 : 0} ${c} ${c + r} A${rx} ${r} 0 0 ${waxing === gibbous ? 1 : 0} ${c} ${c - r}Z`;
+    const toFull = Math.round(((SYN / 2 - age) % SYN + SYN) % SYN);
+    return `<div class="moon"><svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="${c}" cy="${c}" r="${r}" fill="var(--line)"/>
+        <path d="${lit}" fill="var(--lunch)"/></svg>
+      <div><div class="x">${name}</div><div class="w">${toFull === 0 ? 'Full tonight' : `Full moon in ${toFull} day${toFull === 1 ? '' : 's'}`}</div></div></div>`;
+  }
+
+  const SCREENS = { classic, food, 'food-tomorrow': foodTomorrow, planning, fun };
+
+  // ---- rotation ------------------------------------------------------------
+  // ?screen=fun pins one screen (handy while editing); ?screens=a,b,c and ?rotate=N
+  // override the server's SCREENS / ROTATE_SEC.
+  let idx = 0, shown = null;
+  function screenList() {
+    if (P.get('screen')) return [P.get('screen')].filter((x) => SCREENS[x]);
+    const late = nowParts().time >= '22:00';  // today's menu is over: skip it in the rotation
+    const list = (P.get('screens') ? P.get('screens').split(',') : data.screens || [])
+      .filter((x) => SCREENS[x] && !(late && x === 'food'));
+    return list.length ? list : ['classic'];
+  }
+  let rotateTimer = null;
+  function startRotation() {
+    const secs = Number(P.get('rotate')) || data.rotate || 20;
+    clearInterval(rotateTimer);
+    rotateTimer = setInterval(() => { idx += 1; render(); }, secs * 1000);
+  }
+
+  function render() {
+    const { date: today, time } = nowParts();
+    const night = P.get('theme') === 'night' || time >= '22:00' || time < '07:00';
+    stage.className = `stage${night ? ' night' : P.get('theme') === 'dark' ? ' dark' : ''}`;
+    if (!data) {
+      stage.innerHTML = `<div class="msg">${lastErr ? 'Can’t reach the server, retrying…' : 'Loading…'}</div>`;
+      return;
+    }
+    const list = screenList();
+    const name = list[idx % list.length];
+    stage.classList.add(`S-${name}`);
+    const bad = lastErr || (data.errors && data.errors.length);
+    const header = `<header class="hdr"><div class="when"><span class="clock">${time}</span><span class="date">${longDay(today)}</span></div>
+      <div class="status">${bad ? 'calendar not updating' : ''}</div>${weather()}</header>`;
+    stage.innerHTML = header + `<main class="${shown !== null && shown !== name ? 'enter' : ''}">${SCREENS[name](today, time)}</main>`;
+    shown = name;
+
+    const over = (p) => Math.max(p.scrollHeight - p.clientHeight, p.scrollWidth - p.clientWidth);
+    // meal descriptions: shrink to fit (down to the 24px floor), then cut whole lines as a last resort
+    stage.querySelectorAll('.dish').forEach((p) => {
+      const t = p.querySelector('.text');
+      if (!t) return;
+      let size = parseFloat(getComputedStyle(t).fontSize);
+      while (over(p) > 1 && size > 24) { size -= 1; t.style.fontSize = `${size}px`; }
+      if (over(p) > 1) {
+        const lh = parseFloat(getComputedStyle(t).lineHeight);
+        t.classList.add('clamp');
+        t.style.webkitLineClamp = Math.max(1, Math.floor((t.offsetHeight - over(p)) / lh));
+      }
+    });
+
+    // fit check: red outline on anything that doesn't fit (preview aid)
+    const overflow = [...stage.querySelectorAll('.panel, .hdr')].filter((p) => over(p) > 1);
+    overflow.forEach((p) => p.classList.add('overflow'));
+    document.title = overflow.length ? `OVERFLOW ${name}` : `FIT OK ${name}`;
+  }
+
+  // ---- data
+  let fetchedFor = null;
+  async function load() {
+    try {
+      const r = await fetch('/api/display', { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const first = !data;
+      data = await r.json();
+      TZ = data.timezone || TZ;
+      lastErr = null;
+      if (first) startRotation();
+      fetchedFor = nowParts().date;
+    } catch (e) {
+      lastErr = String(e);
+    }
+    render();
+  }
+
+  load();
+  setInterval(load, 5 * 60 * 1000);
+
+  // Live reload: when a file in app/static changes, reload (browser and Hub alike).
+  let version = null;
+  setInterval(async () => {
+    try {
+      const v = (await (await fetch('/api/version', { cache: 'no-store' })).json()).version;
+      if (version !== null && v !== version) location.reload();
+      version = v;
+    } catch (e) { /* server down: keep showing what we have */ }
+  }, 2000);
+  setInterval(() => {
+    if (fetchedFor && nowParts().date !== fetchedFor) load(); else render();
+  }, 10 * 1000);
+})();
+</script>
+</body>
+</html>

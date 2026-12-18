@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1024, height=600">
+<title>Kitchen display mockups</title>
+<!--
+  Design mockup only (discovery). Static, self-contained, mock data inline.
+  Not application code: no fetching, no parsing of real calendars.
+  Every time shown is in one explicit timezone: Europe/Paris (UTC+1).
+  URL switches: see the control bar under the screen, or docs/mockups/README.md.
+-->
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #151a20;
+    --line: #29313b;
+    --fg: #f5f5f0;
+    --muted: #b3bbc5;
+    --faint: #6f7884;
+    --lunch: #ffb547;
+    --dinner: #7cc8ff;
+    --event: #b8e46a;
+    --badge-bg: #3a2c12;
+  }
+  .light {
+    --bg: #ece8df;
+    --panel: #ffffff;
+    --line: #d6d0c4;
+    --fg: #14161a;
+    --muted: #4a525c;
+    --faint: #8a9099;
+    --lunch: #a85700;
+    --dinner: #0a5fa3;
+    --event: #2f6f0e;
+    --badge-bg: #fff1dc;
+  }
+  .light .panel { box-shadow: 0 1px 0 var(--line), 0 0 0 1px var(--line) inset; }
+  .night {
+    --bg: #000;
+    --panel: #070707;
+    --line: #141414;
+    --fg: #8e8678;
+    --muted: #645e54;
+    --faint: #3c3933;
+    --lunch: #8c6a38;
+    --dinner: #4d6a82;
+    --event: #5d6e3e;
+    --badge-bg: #1a1408;
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #2a2d31;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+
+  /* ---------- the screen: exactly 1024×600, never scrolls ---------- */
+  .stage {
+    position: relative;
+    width: 1024px; height: 600px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    display: flex; flex-direction: column;
+  }
+
+  /* header */
+  .hdr {
+    flex: 0 0 78px; box-sizing: border-box;
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px;
+    padding: 0 28px; border-bottom: 2px solid var(--line);
+  }
+  .hdr .when { display: flex; align-items: baseline; gap: 18px; white-space: nowrap; }
+  .hdr .clock { font-size: 56px; font-weight: 700; letter-spacing: -0.01em; }
+  .hdr .date { font-size: 30px; color: var(--muted); }
+  .hdr.has-extras .date { font-size: 26px; }
+  .hdr .extras {
+    justify-self: center; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    font-size: 26px; color: var(--muted); white-space: nowrap;
+  }
+  .hdr .extras.both { font-size: 24px; }
+  .hdr .extras b { color: var(--fg); font-weight: 600; }
+  .hdr .wx { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .hdr .wx svg { width: 44px; height: 44px; }
+  .hdr .wx .temp { font-size: 44px; font-weight: 700; }
+  .hdr .wx .range { font-size: 24px; color: var(--muted); line-height: 1.1; }
+
+  main { flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 14px 24px 14px; display: flex; flex-direction: column; gap: 12px; }
+
+  .panel { background: var(--panel); border-radius: 18px; padding: 16px 22px; box-sizing: border-box; overflow: hidden; min-height: 0; }
+  .hdr.overflow, .panel.overflow { outline: 4px dashed #ff3b3b; outline-offset: -4px; }
+
+  h2, h3 { margin: 0; font-weight: 700; }
+  .dayhead { font-size: 28px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg); margin-bottom: 10px; }
+  .dayhead span { color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 10px; }
+
+  .meal { margin-bottom: 12px; }
+  .meal .tag {
+    font-size: 24px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em;
+    display: flex; align-items: center; gap: 12px; white-space: nowrap;
+  }
+  .meal.lunch .tag { color: var(--lunch); }
+  .meal.dinner .tag { color: var(--dinner); }
+  .meal .title {
+    font-size: 44px; font-weight: 700; line-height: 1.08;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .badge {
+    font-size: 24px; font-weight: 700; letter-spacing: 0.02em; text-transform: none;
+    color: var(--lunch); background: var(--badge-bg); border: 2px solid var(--lunch);
+    border-radius: 999px; padding: 0 12px; line-height: 1.3;
+  }
+
+  ul.events { list-style: none; margin: 4px 0 0; padding: 0; }
+  ul.events li { font-size: 28px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  ul.events li .t { color: var(--event); font-weight: 700; margin-right: 12px; }
+  ul.events li.past { color: var(--faint); }
+  ul.events li.past .t { color: var(--faint); }
+
+  /* ---------- layout A: two columns + look-ahead strip ---------- */
+  .L-a .cols { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .L-a .strip { flex: 0 0 88px; display: grid; grid-template-columns: 150px repeat(3, 1fr); align-items: center; gap: 16px; padding: 12px 22px; }
+  .strip h3 { font-size: 24px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); line-height: 1.15; }
+  .ah .d { font-size: 24px; color: var(--muted); white-space: nowrap; }
+  .ah .x { font-size: 30px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.L-a .meal { margin-bottom: 8px; }
+  .L-a .meal .title { font-size: 38px; line-height: 1.03; }
+  .L-a .dayhead { margin-bottom: 4px; font-size: 26px; }
+  .L-a .panel { padding: 12px 20px; }
+  .L-a ul.events li { line-height: 1.14; }
+
+  /* ---------- layout B: today large + side panel ---------- */
+  .L-b main { flex-direction: row; }
+  .L-b .today { flex: 1 1 auto; }
+  .L-b .today .dayhead { font-size: 30px; margin-bottom: 8px; }
+  .L-b .today .meal { margin-bottom: 12px; }
+  .L-b .today .meal .tag { font-size: 26px; }
+  .L-b .today .meal .title { font-size: 52px; line-height: 1.03; }
+  .L-b .today ul.events li { font-size: 30px; line-height: 1.2; }
+  .L-b .side { flex: 0 0 360px; display: flex; flex-direction: column; gap: 14px; }
+  .L-b .side .panel { padding: 14px 18px; }
+  .L-b .side .dayhead { font-size: 24px; margin-bottom: 6px; }
+  .L-b .side .meal { margin-bottom: 8px; }
+  .L-b .side .meal .title { font-size: 30px; -webkit-line-clamp: 1; }
+  .L-b .side .meal .tag { font-size: 24px; }
+  .L-b .side ul.events li { line-height: 1.2; }
+  .L-b .side ul.events li { font-size: 26px; }
+  .L-b .side .ahead { flex: 0 0 auto; }
+  .L-b .side > .panel:first-child { flex: 1 1 auto; }
+  .L-b .ahead ul { list-style: none; margin: 0; padding: 0; }
+  .L-b .ahead li { font-size: 26px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .L-b .ahead li .d { color: var(--muted); display: inline-block; min-width: 118px; }
+
+  /* ---------- layout C: smart focus ---------- */
+  .L-c main { flex-direction: row; }
+  .L-c .hero { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; padding: 22px 30px; }
+  .L-c .hero .meal .tag { font-size: 30px; }
+  .L-c .hero .meal .title { font-size: 84px; line-height: 1.02; letter-spacing: -0.01em; -webkit-line-clamp: 3; }
+  .L-c .hero .badge { font-size: 28px; }
+  .L-c .hero .sub { font-size: 30px; color: var(--muted); margin-top: 14px; }
+  .L-c .hero.tmw { justify-content: flex-start; }
+  .L-c .hero.tmw .dayhead { font-size: 30px; margin-bottom: 14px; }
+  .L-c .hero.tmw .meal { margin-bottom: 18px; }
+  .L-c .hero.tmw .meal .title { font-size: 60px; }
+  .L-c .hero.tmw ul.events li { font-size: 32px; }
+  .L-c .rail { flex: 0 0 340px; padding: 16px 20px; }
+  .L-c .rail h3 { font-size: 24px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; }
+  .L-c .rail ul { list-style: none; margin: 0; padding: 0; }
+  .L-c .rail li { padding: 6px 0; border-top: 2px solid var(--line); }
+  .L-c .rail li:first-child { border-top: 0; }
+  .L-c .rail .w { font-size: 24px; color: var(--muted); white-space: nowrap; }
+  .L-c .rail .w.lunch { color: var(--lunch); }
+  .L-c .rail .w.dinner { color: var(--dinner); }
+  .L-c .rail .w.event { color: var(--event); }
+  .L-c .rail .x { font-size: 28px; font-weight: 700; line-height: 1.12; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* ---------- night: clock only ---------- */
+  .clockonly { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .clockonly .big { font-size: 220px; font-weight: 300; line-height: 1; letter-spacing: -0.02em; }
+  .clockonly .d { font-size: 40px; color: var(--muted); margin-top: 18px; }
+
+  /* ---------- control bar (outside the 1024×600 screen, not part of the design) ---------- */
+  #ctl {
+    width: 1024px; box-sizing: border-box; padding: 14px 16px 24px;
+    font: 14px/1.4 system-ui, -apple-system, sans-serif; color: #dde1e6;
+  }
+  #ctl .row { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+  #ctl .k { width: 70px; color: #9aa3ad; }
+  #ctl a { color: #dde1e6; text-decoration: none; padding: 3px 10px; border: 1px solid #4a5058; border-radius: 6px; }
+  #ctl a:hover { border-color: #9aa3ad; }
+  #ctl a.on { background: #dde1e6; color: #111; border-color: #dde1e6; }
+  #ctl .note { color: #9aa3ad; margin-left: 8px; }
+  #ctl .warn { color: #ff6b6b; font-weight: 700; }
+  #ctl h4 { margin: 14px 0 4px; font-size: 14px; color: #fff; }
+  #ctl ul { margin: 0; padding-left: 18px; }
+  #ctl ul a { border: 0; padding: 0; text-decoration: underline; }
+</style>
+</head>
+<body>
+<div id="stage" class="stage"></div>
+<div id="ctl"></div>
+
+<script>
+(() => {
+  // ---------------------------------------------------------------
+  // Mock data (made up). Meals follow the agreed "L: " / "D: " title
+  // convention; the batch lunch is one multi-day event (Fri–Sun).
+  // ---------------------------------------------------------------
+  const TZ = 'Europe/Paris';           // UTC+1, set explicitly
+  const TODAY = '2026-12-12';
+  const TOMORROW = '2026-12-13';
+
+  const batchTagine = { title: 'L: Chickpea & sweet potato tagine', batch: { start: '2026-12-11', end: '2026-12-13' } };
+  const DAYS = {
+    [TODAY]: {
+      lunch: batchTagine,
+      dinner: { title: 'D: Grilled fish & lemon rice' },
+      events: [
+        { time: '10:00', title: 'Swim lesson' },
+        { time: '17:00', title: 'Video call with grandma' },
+        { time: '20:30', title: 'Neighbours over for tea' },
+      ],
+    },
+    [TOMORROW]: {
+      lunch: batchTagine,
+      dinner: { title: 'D: Lentil soup & bread' },
+      events: [
+        { time: '09:30', title: 'Farmers market' },
+        { time: '15:00', title: 'Kids’ football match' },
+      ],
+    },
+  };
+  const AHEAD = [
+    { date: '2026-12-15', time: '16:30', title: 'Dentist' },
+    { date: '2026-12-18', end: '2026-12-20', title: 'Weekend trip to the coast' },
+    { date: '2026-12-23', time: '18:00', title: 'School concert' },
+  ];
+  // Mock values for the header extras (not real astronomical data).
+  const SUN = { rise: '07:31', set: '17:23' };
+  const WEATHER = { now: 19, hi: 21, lo: 9 };
+
+  // ---------------------------------------------------------------
+  // URL switches
+  // ---------------------------------------------------------------
+  const P = new URLSearchParams(location.search);
+  const pick = (k, allowed, def) => (allowed.includes(P.get(k)) ? P.get(k) : def);
+  const layout = pick('layout', ['a', 'b', 'c'], 'a');
+  const theme = pick('theme', ['day', 'light', 'night'], 'day');
+  const nightMode = pick('night', ['dim', 'clock'], 'dim');
+  const batch = pick('batch', ['marked', 'plain'], 'marked');
+  const past = pick('past', ['hide', 'dim'], 'hide');
+  const extras = pick('extras', ['none', 'sun'], 'none');
+  const isNight = theme === 'night' || nightMode === 'clock';
+
+  function nowInTZ() {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const g = (t) => parts.find((p) => p.type === t).value;
+    return `${g('hour')}:${g('minute')}`;
+  }
+  let time = P.get('time') || '';
+  if (time === 'now') time = nowInTZ();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time);
+  time = m ? `${m[1].padStart(2, '0')}:${m[2]}` : (isNight ? '22:30' : '12:10');
+
+  // ---------------------------------------------------------------
+  // Helpers. Dates are formatted with an explicit timeZone, never the
+  // machine's local zone (laptop is UTC, the Hub is UTC+1).
+  // ---------------------------------------------------------------
+  const inst = (d) => { const [y, mo, da] = d.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, da, 12)); };
+  const fmt = (d, o) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, ...o }).format(inst(d));
+  const longDay = (d) => fmt(d, { weekday: 'long', day: 'numeric', month: 'long' });
+  const shortDay = (d) => fmt(d, { weekday: 'short', day: 'numeric' });
+  const dayDiff = (a, b) => Math.round((inst(b) - inst(a)) / 864e5);
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const strip = (t) => t.replace(/^[LD]:\s*/, '');
+
+  function batchPos(b, day) { return { n: dayDiff(b.start, day) + 1, of: dayDiff(b.start, b.end) + 1 }; }
+
+  function mealHTML(kind, ev, day) {
+    const label = kind === 'lunch' ? 'Lunch' : 'Dinner';
+    if (!ev) return `<div class="meal ${kind}"><div class="tag">${label}</div><div class="title" style="color:var(--faint)">nothing planned</div></div>`;
+    let extra = '';
+    if (ev.batch && batch === 'marked') {
+      const p = batchPos(ev.batch, day);
+      extra = `<span class="badge">day ${p.n} of ${p.of}${p.n === p.of ? ' · last' : ''}</span>`;
+    }
+    return `<div class="meal ${kind}"><div class="tag">${label}${extra}</div><div class="title">${esc(strip(ev.title))}</div></div>`;
+  }
+
+  function eventsHTML(day, onlyUpcoming = false) {
+    const evs = DAYS[day].events.filter((e) => !(onlyUpcoming || past === 'hide') || day !== TODAY || e.time > time);
+    if (!evs.length) return '';
+    return `<ul class="events">${evs.map((e) => {
+      const past = day === TODAY && e.time <= time;
+      return `<li class="${past ? 'past' : ''}"><span class="t">${e.time}</span>${esc(e.title)}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  function aheadWhen(a, withMonth) {
+    if (a.end) return `${shortDay(a.date)} – ${shortDay(a.end)}`;
+    return `${shortDay(a.date)}${withMonth ? ' ' + fmt(a.date, { month: 'short' }) : ''} · ${a.time}`;
+  }
+
+  function dayPanel(day, cls = '') {
+    const d = DAYS[day];
+    const name = day === TODAY ? 'Today' : 'Tomorrow';
+    return `<section class="panel ${cls}">
+      <h2 class="dayhead">${name}<span>${cls === 'today' ? longDay(day) : fmt(day, { weekday: 'short', day: 'numeric', month: 'short' })}</span></h2>
+      ${mealHTML('lunch', d.lunch, day)}
+      ${mealHTML('dinner', d.dinner, day)}
+      ${eventsHTML(day)}
+    </section>`;
+  }
+
+  // ---------------------------------------------------------------
+  // Header
+  // ---------------------------------------------------------------
+  const sunSVG = `<svg viewBox="0 0 48 48" aria-hidden="true"><g stroke="var(--lunch)" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <circle cx="24" cy="24" r="9" fill="var(--lunch)" stroke="none"/>
+    <path d="M24 3v6M24 39v6M3 24h6M39 24h6M9 9l4.2 4.2M34.8 34.8L39 39M9 39l4.2-4.2M34.8 13.2L39 9"/></g></svg>`;
+
+  function extrasHTML() {
+    const out = [];
+    if (extras === 'sun') out.push(`<div>Sun <b>↑${SUN.rise}</b> <b>↓${SUN.set}</b></div>`);
+    return out.length ? `<div class="extras ${out.length > 1 ? 'both' : ''}">${out.join('')}</div>` : '<div></div>';
+  }
+
+  const header = `<header class="hdr ${extras !== 'none' ? 'has-extras' : ''}">
+      <div class="when"><span class="clock">${time}</span><span class="date">${longDay(TODAY)}</span></div>
+      ${extrasHTML()}
+      <div class="wx">${sunSVG}<span class="temp">${WEATHER.now}°</span><span class="range">${WEATHER.hi}°<br>${WEATHER.lo}°</span></div>
+    </header>`;
+
+  // ---------------------------------------------------------------
+  // Layouts
+  // ---------------------------------------------------------------
+  function layoutA() {
+    return `<main>
+      <div class="cols">${dayPanel(TODAY)}${dayPanel(TOMORROW)}</div>
+      <section class="panel strip"><h3>Coming<br>up</h3>
+        ${AHEAD.map((a) => `<div class="ah"><div class="d">${aheadWhen(a, true)}</div><div class="x">${esc(a.title)}</div></div>`).join('')}
+      </section>
+    </main>`;
+  }
+
+  // From 22:00 B swaps: tomorrow becomes the large panel (decision M);
+  // the side panel keeps only what is left of today, if anything, plus the look-ahead.
+  function layoutB() {
+    const t = DAYS[TOMORROW];
+    if (time >= '22:00') {
+      const left = DAYS[TODAY].events.filter((e) => e.time > time);
+      return `<main>
+        ${dayPanel(TOMORROW, 'today')}
+        <div class="side">
+          ${left.length ? `<section class="panel"><h3 class="dayhead">Still today</h3>${eventsHTML(TODAY, true)}</section>` : ''}
+          <section class="panel ahead" style="flex:1 1 auto">
+            <h3 class="dayhead">Coming up</h3>
+            <ul>${AHEAD.map((a) => `<li><span class="d">${a.end ? shortDay(a.date) + '–' + fmt(a.end, { day: 'numeric' }) : shortDay(a.date)}</span>${esc(a.title)}</li>`).join('')}</ul>
+          </section>
+        </div>
+      </main>`;
+    }
+    return `<main>
+      ${dayPanel(TODAY, 'today')}
+      <div class="side">
+        <section class="panel">
+          <h3 class="dayhead">Tomorrow<span>${shortDay(TOMORROW)}</span></h3>
+          ${mealHTML('lunch', t.lunch, TOMORROW)}
+          ${mealHTML('dinner', t.dinner, TOMORROW)}
+          ${eventsHTML(TOMORROW)}
+        </section>
+        <section class="panel ahead">
+          <h3 class="dayhead">Coming up</h3>
+          <ul>${AHEAD.map((a) => `<li><span class="d">${a.end ? shortDay(a.date) + '–' + fmt(a.end, { day: 'numeric' }) : shortDay(a.date)}</span>${esc(a.title)}</li>`).join('')}</ul>
+        </section>
+      </div>
+    </main>`;
+  }
+
+  // Smart focus: before 14:00 → today's lunch, 14:00–20:00 → today's dinner, from 20:00 → tomorrow.
+  function focusMode() { return time < '14:00' ? 'lunch' : time < '20:00' ? 'dinner' : 'tomorrow'; }
+
+  function layoutC() {
+    const mode = focusMode();
+    const td = DAYS[TODAY], tm = DAYS[TOMORROW];
+    let hero;
+    if (mode === 'tomorrow') {
+      hero = `<section class="panel hero tmw">
+        <h2 class="dayhead">Tomorrow<span>${longDay(TOMORROW)}</span></h2>
+        ${mealHTML('lunch', tm.lunch, TOMORROW)}
+        ${mealHTML('dinner', tm.dinner, TOMORROW)}
+        ${eventsHTML(TOMORROW)}
+      </section>`;
+    } else {
+      hero = `<section class="panel hero">${mealHTML(mode, td[mode], TODAY)}</section>`;
+    }
+
+    // "Next up" rail: what isn't in the hero, in time order, capped.
+    const items = [];
+    const ev = (e, dayLabel) => items.push({ w: `${e.time} · ${dayLabel}`, x: e.title, c: 'event' });
+    const meal = (kind, e, dayLabel) => items.push({ w: `${kind === 'lunch' ? 'Lunch' : 'Dinner'} · ${dayLabel}`, x: strip(e.title), c: kind });
+    if (mode !== 'tomorrow') {
+      const up = td.events.filter((e) => e.time > time);
+      up.filter((e) => e.time < '19:00').forEach((e) => ev(e, 'today'));
+      if (mode === 'lunch') meal('dinner', td.dinner, 'today');
+      up.filter((e) => e.time >= '19:00').forEach((e) => ev(e, 'today'));
+      meal('lunch', tm.lunch, 'tomorrow');
+      if (mode === 'dinner') meal('dinner', tm.dinner, 'tomorrow');
+    }
+    AHEAD.forEach((a) => items.push({ w: aheadWhen(a, false), x: a.title, c: '' }));
+    const shown = items.slice(0, 4);
+
+    return `<main>${hero}
+      <section class="panel rail"><h3>${mode === 'tomorrow' ? 'Coming up' : 'Next up'}</h3>
+        <ul>${shown.map((i) => `<li><div class="w ${i.c}">${esc(i.w)}</div><div class="x">${esc(i.x)}</div></li>`).join('')}</ul>
+      </section>
+    </main>`;
+  }
+
+  function clockOnly() {
+    return `<div class="clockonly"><div class="big">${time}</div><div class="d">${longDay(TODAY)}</div></div>`;
+  }
+
+  // ---------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------
+  const stage = document.getElementById('stage');
+  stage.className = `stage L-${layout} ${isNight ? 'night' : theme === 'light' ? 'light' : ''}`;
+  stage.innerHTML = nightMode === 'clock'
+    ? clockOnly()
+    : header + { a: layoutA, b: layoutB, c: layoutC }[layout]();
+
+  // Fit check: mark any panel whose content doesn't fit (red dashed outline).
+  const over = (p) => Math.max(p.scrollHeight - p.clientHeight, p.scrollWidth - p.clientWidth,
+    ...[...p.children].map((c) => Math.round(c.getBoundingClientRect().right - p.getBoundingClientRect().right)));
+  const overflowing = [...stage.querySelectorAll('.panel, .hdr')].filter((p) => over(p) > 1);
+  document.title = overflowing.length ? `OVERFLOW ${overflowing.map((p) => p.className.trim() + ' +' + over(p) + 'px').join(', ')}` : 'FIT OK';
+  overflowing.forEach((p) => p.classList.add('overflow'));
+
+  // ---------------------------------------------------------------
+  // Control bar (laptop preview only; hide with ?chrome=0)
+  // ---------------------------------------------------------------
+  if (P.get('chrome') === '0') return;
+  const href = (changes) => {
+    const q = new URLSearchParams(P);
+    for (const [k, v] of Object.entries(changes)) (v == null ? q.delete(k) : q.set(k, v));
+    const s = q.toString();
+    return s ? `?${s}` : location.pathname.split('/').pop();
+  };
+  const btn = (label, changes, on) => `<a href="${href(changes)}" class="${on ? 'on' : ''}">${label}</a>`;
+  const row = (k, html, note = '') => `<div class="row"><span class="k">${k}</span>${html}${note ? `<span class="note">${note}</span>` : ''}</div>`;
+  const times = ['08:00', '12:10', '16:00', '21:00', '23:00'];
+  const go = (q, label) => `<a href="?${q}">${label}</a>`;
+
+  document.getElementById('ctl').innerHTML = `
+    ${row('Layout', ['a', 'b', 'c'].map((l) => btn(l.toUpperCase(), { layout: l }, layout === l)).join(''),
+      { a: 'two columns + look-ahead strip', b: time >= '22:00' ? 'today large + side panel (swapped: tomorrow large from 22:00)' : 'today large + side panel', c: `smart focus (now showing: ${focusMode()})` }[layout])}
+    ${row('Time', times.map((t) => btn(t, { time: t }, time === t)).join('') + btn('now', { time: 'now' }, P.get('time') === 'now'), `${time} ${TZ} (UTC+1)`)}
+    ${row('Theme', btn('dark', { theme: null }, theme === 'day') + btn('light', { theme: 'light' }, theme === 'light') + btn('night (dim)', { theme: 'night' }, theme === 'night'))}
+    ${row('Night', btn('layout', { night: null }, nightMode === 'dim') + btn('clock only', { night: 'clock' }, nightMode === 'clock'))}
+    ${row('Past', btn('hide', { past: null }, past === 'hide') + btn('dim', { past: 'dim' }, past === 'dim'), 'today’s events that are over')}
+    ${row('Batch', btn('marked', { batch: null }, batch === 'marked') + btn('plain', { batch: 'plain' }, batch === 'plain'))}
+    ${row('Extras', ['none', 'sun'].map((e) => btn(e, { extras: e === 'none' ? null : e }, extras === e)).join(''), 'weather is always on')}
+    ${row('Fit', overflowing.length ? `<span class="warn">⚠ ${esc(document.title)}</span>` : '<span>✓ everything fits in 1024×600</span>')}
+    <h4>Decide by looking</h4>
+    <ul>
+      <li><b>Layout</b>: ${go('layout=a', 'A')} vs ${go('layout=b', 'B')} vs ${go('layout=c', 'C')}</li>
+      <li><b>C over a day</b>: ${go('layout=c&time=08:00', '08:00')} · ${go('layout=c&time=12:10', '12:10')} · ${go('layout=c&time=16:00', '16:00')} · ${go('layout=c&time=21:00', '21:00')}</li>
+      <li><b>D batch lunch</b>: ${go('layout=a&batch=marked', 'A marked')} vs ${go('layout=a&batch=plain', 'A plain')} · ${go('layout=c&batch=marked', 'C marked')} vs ${go('layout=c&batch=plain', 'C plain')}</li>
+      <li><b>Light vs dark</b>: ${go('layout=b&batch=plain&past=dim', 'B dark')} vs ${go('layout=b&batch=plain&past=dim&theme=light', 'B light')} · ${go('layout=c&theme=light', 'C light')}</li>
+      <li><b>M evening swap</b>: ${go('layout=b&batch=plain&past=dim&time=21:30', 'B 21:30')} vs ${go('layout=b&batch=plain&past=dim&time=22:30', 'B 22:30')} · ${go('layout=b&batch=plain&past=dim&time=22:30&theme=night', 'B 22:30 dim')}</li>
+      <li><b>E night</b>: ${go('layout=a&theme=night&time=22:30', 'A dim')} · ${go('layout=c&theme=night&time=22:30', 'C dim')} vs ${go('night=clock&time=23:00', 'clock only')} vs (stop casting = black/ambient Hub clock, can't mock)</li>
+      <li><b>G header</b>: ${go('layout=a', 'weather only')} · ${go('layout=a&extras=sun', '+ sunrise/sunset')}</li>
+      <li><b>J past events</b>: ${go('layout=a&time=18:00', 'hidden')} vs ${go('layout=a&time=18:00&past=dim', 'dimmed')}</li>
+    </ul>`;
+})();
+</script>
+</body>
+</html>
